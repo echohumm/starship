@@ -548,7 +548,7 @@ impl<'a> StringFormatter<'a> {
                                     FormatElement::Variable(_)
                                     | FormatElement::GuardVariable(_)
                                     | FormatElement::AntiVariable(_) => should_show_elements_all(
-                                        &[format_element.clone()],
+                                        std::slice::from_ref(format_element),
                                         variables,
                                     ),
                                     FormatElement::Conditional(format) => {
@@ -1034,12 +1034,12 @@ mod tests {
     #[test]
     fn test_meta_variable() {
         const FORMAT_STR: &str = "$all";
-        const FORMAT_STR__ALL: &str = "$a$b";
+        const FORMAT_STR_ALL: &str = "$a$b";
 
         let formatter = StringFormatter::new(FORMAT_STR)
             .unwrap()
             .map_meta(|var, _| match var {
-                "all" => Some(FORMAT_STR__ALL),
+                "all" => Some(FORMAT_STR_ALL),
                 _ => None,
             })
             .map(|var| match var {

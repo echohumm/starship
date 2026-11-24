@@ -543,10 +543,10 @@ fn get_config_path_os(env: &Env) -> Option<OsString> {
 
 fn repo_size(path: &Path) -> u64 {
     let git_dir = path.join(".git");
-    if git_dir.exists() {
-        if let Ok(md) = fs::metadata(git_dir.join("index")) {
-            return md.len();
-        }
+    if git_dir.exists()
+        && let Ok(md) = fs::metadata(git_dir.join("index"))
+    {
+        return md.len();
     }
 
     0

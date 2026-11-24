@@ -29,12 +29,11 @@ pub fn module<'a>(context: &'a Context) -> Option<Module<'a>> {
 
     // Check if we should skip this module based on git index size
     let git_dir = context.current_dir.join(".git");
-    if git_dir.exists() {
-        if let Ok(md) = std::fs::metadata(git_dir.join("index")) {
-            if md.len() > config.skip_threshold as u64 {
-                return None;
-            }
-        }
+    if git_dir.exists()
+        && let Ok(md) = std::fs::metadata(git_dir.join("index"))
+        && md.len() > config.skip_threshold
+    {
+        return None;
     }
 
     let gix_repo = repo.open();

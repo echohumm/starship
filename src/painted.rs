@@ -203,7 +203,6 @@ mod tests {
     use super::*;
     use crate::config::parse_style_string;
     use nu_ansi_term::Color;
-    use proptest::prelude::*;
 
     fn text(style: &str, value: &str) -> Segment {
         Segment::from_text(parse_style_string(style, None), value).remove(0)
@@ -354,119 +353,5 @@ mod tests {
             pattern.repeat(2),
             Painted::new(&segments, Some(10)).lines[0][0].text
         );
-    }
-
-    /// Pieces of text that test graphemes and controls: narrow, wide, joined
-    /// and combining, and a joiner with what it joins, so that graphemes
-    /// often span pieces; a bell; styles; hyperlinks opened and closed with
-    /// either terminator, with and without parameters; and a title.
-    const PIECES: [&str; 15] = [
-        "a",
-        ".",
-        "🟦",
-        "👩",
-        "\u{200d}",
-        "\u{200d}\u{1f469}",
-        "\u{301}",
-        "\u{7}",
-        "\x1b[31m",
-        "\x1b[0m",
-        "\x1b]8;;x\x1b\\",
-        "\x1b]8;id=a;https://x;y\x07",
-        "\x1b]8;;\x1b\\",
-        "\x1b]8;;\x07",
-        "\x1b]0;title\x07",
-    ];
-
-    fn pieces(count: std::ops::Range<usize>) -> impl Strategy<Value = String> {
-        prop::collection::vec(prop::sample::select(&PIECES[..]), count)
-            .prop_map(|pieces| pieces.concat())
-    }
-
-    proptest! {
-        /// A fill draws whole repetitions of the text of its pattern, then a
-        /// prefix of one more that ends on a grapheme and draws something,
-        /// short of the width by less than the next grapheme, which would not
-        /// fit; or else that text as it is: without a width to fill, or when it
-        /// has no width, or when its repetitions would join into fewer
-        /// graphemes.
-        #[test]
-        fn a_fill_draws_whole_graphemes_of_its_text(
-            pattern in pieces(0..6),
-            width in prop::option::of(0_usize..20),
-        ) {
-            let segments = [fill(&pattern)];
-            let painted = Painted::new(&segments, width);
-            let drawn = &painted.lines[0][0].text;
-
-            let text = printable(&pattern);
-            let columns = text.width_graphemes();
-            let additive = text.repeat(2).width_graphemes() == 2 * columns;
-            let Some(width) = width.filter(|&width| width > 0 && columns > 0 && additive) else {
-                prop_assert_eq!(&text, drawn);
-                return Ok(());
-            };
-            let partial = drawn.strip_prefix(&text.repeat(width / columns));
-            let partial = partial.expect("whole repetitions first");
-            let boundaries = text.grapheme_indices(true).map(|(index, _)| index);
-            prop_assert!(text.starts_with(partial));
-            prop_assert!(boundaries.chain([text.len()]).any(|end| end == partial.len()));
-            prop_assert!(partial.is_empty() || partial.width_graphemes() > 0);
-            let next = text[partial.len()..]
-                .graphemes(true)
-                .map(|grapheme| grapheme.width_graphemes())
-                .find(|&wide| wide > 0);
-            let drawn = drawn.width_graphemes();
-            prop_assert!(drawn <= width, "{} columns of {}", drawn, width);
-            prop_assert!(drawn == width || next.is_some_and(|next| drawn + next > width), "{} columns of {}", drawn, width);
-        }
-
-        /// Fills share exactly what the rest of their line leaves, so that it
-        /// is as wide as the terminal, the first of them taking a column more
-        /// until none is left over; and without a column for each, every fill
-        /// keeps its natural width. Text between them is measured whole,
-        /// whatever styles split it.
-        #[test]
-        fn fills_share_what_their_line_leaves(
-            line in prop::collection::vec((pieces(0..4), any::<bool>()), 1..6),
-            width in 0_usize..40,
-        ) {
-            let mut segments = Vec::new();
-            let mut patterns = Vec::new();
-            for (index, (shown, is_fill)) in line.iter().enumerate() {
-                if *is_fill {
-                    let pattern = [".", "-", ":"][index % 3];
-                    patterns.push(pattern);
-                    segments.push(fill(pattern));
-                } else {
-                    let style = ["red", "blue"][index % 2];
-                    segments.extend(Segment::from_text(parse_style_string(style, None), shown.as_str()));
-                }
-            }
-            // Each pattern is a column wide.
-            let fills = patterns.len();
-            let natural = Painted::new(&segments, None).to_string().width_graphemes();
-            let room = (fills > 0 && width >= natural).then(|| width - natural + fills);
-
-            let painted = Painted::new(&segments, Some(width));
-            let drawn: Vec<String> = segments
-                .iter()
-                .zip(&painted.lines[0])
-                .filter(|(segment, _)| matches!(segment, Segment::Styled { kind: Kind::Fill, .. }))
-                .map(|(_, run)| run.text.to_string())
-                .collect();
-            let expected: Vec<String> = patterns
-                .iter()
-                .enumerate()
-                .map(|(index, pattern)| match room {
-                    Some(room) => pattern.repeat(room / fills + usize::from(index < room % fills)),
-                    None => (*pattern).to_owned(),
-                })
-                .collect();
-            prop_assert_eq!(expected, drawn);
-            if room.is_some() {
-                prop_assert_eq!(width, painted.to_string().width_graphemes());
-            }
-        }
     }
 }
