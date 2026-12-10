@@ -7,12 +7,21 @@ use nu_ansi_term::{AnsiString, AnsiStrings, Style as AnsiStyle};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::config::Style;
+use crate::context::Shell;
 use crate::print::{UnicodeWidthGraphemes, printable};
 use crate::segment::{Kind, Segment};
+use crate::utils::escape::shell_prompt_escape;
+
+/// Ends all styling.
+const RESET: &str = "\x1b[0m";
+/// Ends a hyperlink. BEL ends it rather than `ESC \`, whose backslash a
+/// shell would take for an escape.
+const LINK_END: &str = "\x1b]8;;\x07";
 
 /// Text in one style, borrowed from its segment unless it is a stretched fill.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Run<'a> {
+    kind: Kind,
     style: AnsiStyle,
     text: Cow<'a, str>,
 }
@@ -36,6 +45,15 @@ impl<'a> Painted<'a> {
         }
     }
 
+    /// Escape text and fills for the shell, preserving verbatim runs.
+    pub fn escaped_for(&self, shell: Shell) -> String {
+        AnsiStrings(&self.ansi_strings(|run| match run.kind {
+            Kind::Text | Kind::Untrusted | Kind::Fill => shell_prompt_escape(&*run.text, shell),
+            Kind::Verbatim => Cow::Borrowed(&run.text),
+        }))
+        .to_string()
+    }
+
     /// Preserve line breaks while allowing ANSI sequences to collapse.
     fn ansi_strings<'s>(
         &'s self,
@@ -47,7 +65,19 @@ impl<'a> Painted<'a> {
             if index > 0 {
                 strings.push(AnsiString::from("\n"));
             }
-            strings.extend(line.iter().map(|run| run.style.paint(text(run))));
+            for run in line {
+                strings.push(run.style.paint(text(run)));
+                // Styling an untrusted value brought is unknown to the runs
+                // after it. Unstyled text ends the style of the run, the
+                // reset in it ends the value's, and the next run starts anew.
+                // A link the value opened is closed after the reset.
+                if run.kind == Kind::Untrusted && run.text.contains('\x1b') {
+                    strings.push(AnsiString::from(RESET));
+                    if run.text.contains("\x1b]8;") {
+                        strings.push(AnsiString::from(LINK_END));
+                    }
+                }
+            }
         }
         strings
     }
@@ -90,10 +120,11 @@ fn paint_line(segments: &[Segment], width: Option<usize>) -> Vec<Run<'_>> {
             continue;
         };
         match kind {
-            Kind::Text => {
+            Kind::Text | Kind::Untrusted | Kind::Verbatim => {
                 let style = resolve(*style, previous.as_ref());
                 previous = Some(style);
                 runs.push(Run {
+                    kind: *kind,
                     style,
                     text: Cow::Borrowed(value),
                 });
@@ -127,6 +158,7 @@ fn paint_fill<'a>(
 ) {
     if !style.is_some_and(|style| style.references_previous()) {
         runs.push(Run {
+            kind: Kind::Fill,
             style: resolve(style, inherited.as_ref()),
             text,
         });
@@ -137,6 +169,7 @@ fn paint_fill<'a>(
         let style = resolve(style, previous.as_ref());
         previous = Some(style);
         runs.push(Run {
+            kind: Kind::Fill,
             style,
             text: Cow::Owned(grapheme.to_owned()),
         });
@@ -354,4 +387,6 @@ mod tests {
             Painted::new(&segments, Some(10)).lines[0][0].text
         );
     }
+
+    // TODO: add back proptest
 }

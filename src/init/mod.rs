@@ -38,7 +38,10 @@ pub fn init_stub(shell_name: &str) -> io::Result<()> {
     }
 
     let starship = StarshipPath::init()?;
-    print!(r"source ({} init fish --print-full-init | psub)", starship.sprint()?);
+    print!(
+        r"source ({} init fish --print-full-init | psub)",
+        starship.sprint()?
+    );
     Ok(())
 }
 
@@ -59,4 +62,3 @@ fn print_script(script: &str, path: &str) {
 }
 
 const FISH_INIT: &str = include_str!("starship.fish");
-

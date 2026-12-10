@@ -1,3 +1,5 @@
+use crate::config::StarshipConfig;
+use crate::configs::StarshipRootConfig;
 use crate::context::{Context, Env, Properties, Shell, Target};
 use crate::logger::StarshipLogger;
 use crate::utils::{CommandOutput, create_command};
@@ -8,8 +10,6 @@ use std::process::Command;
 use std::sync::LazyLock;
 use std::sync::Once;
 use tempfile::TempDir;
-use crate::config::StarshipConfig;
-use crate::configs::StarshipRootConfig;
 
 static FIXTURE_DIR: LazyLock<PathBuf> =
     LazyLock::new(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/test/fixtures/"));
