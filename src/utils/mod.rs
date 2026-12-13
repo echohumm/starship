@@ -2,12 +2,8 @@ pub mod env;
 pub mod escape;
 pub mod path;
 pub mod serde;
-<<<<<<< HEAD
-=======
-pub mod statusline;
 #[cfg(windows)]
 mod which;
->>>>>>> 65728ed813f583f93f10de270fbb06b4b16ccd53
 
 use process_control::{ChildExt, Control};
 use std::ffi::OsStr;
@@ -21,18 +17,12 @@ use std::time::{Duration, Instant};
 use crate::context::Context;
 use crate::context::Shell;
 
-<<<<<<< HEAD
-=======
 pub use self::path::PathExt;
 #[cfg(windows)]
 pub use self::which::which;
 #[cfg(not(windows))]
 pub use which::which;
 
-/// Default timeout for command execution in milliseconds
-pub const DEFAULT_COMMAND_TIMEOUT_MS: u64 = 500;
-
->>>>>>> 65728ed813f583f93f10de270fbb06b4b16ccd53
 /// Create a `PathBuf` from an absolute path, where the root directory will be mocked in test
 #[cfg(not(test))]
 #[inline]
@@ -566,50 +556,6 @@ pub fn render_time(raw_millis: u128, show_millis: bool) -> String {
 
 pub fn home_dir() -> Option<PathBuf> {
     dirs::home_dir()
-}
-
-<<<<<<< HEAD
-pub trait PathExt {
-    /// Get device / volume info
-    fn device_id(&self) -> Option<u64>;
-}
-
-#[cfg(windows)]
-impl PathExt for Path {
-    fn device_id(&self) -> Option<u64> {
-        // Maybe it should use unimplemented!
-        Some(42u64)
-    }
-}
-
-#[cfg(not(windows))]
-impl PathExt for Path {
-    #[cfg(target_os = "linux")]
-    fn device_id(&self) -> Option<u64> {
-        use std::os::linux::fs::MetadataExt;
-        Some(self.metadata().ok()?.st_dev())
-    }
-
-    #[cfg(all(unix, not(target_os = "linux")))]
-    fn device_id(&self) -> Option<u64> {
-        use std::os::unix::fs::MetadataExt;
-        Some(self.metadata().ok()?.dev())
-    }
-=======
-const HEXTABLE: &[char] = &[
-    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
-];
-
-/// Encode a u8 slice into a hexadecimal string.
-pub fn encode_to_hex(slice: &[u8]) -> String {
-    // let mut j = 0;
-    let mut dst = Vec::with_capacity(slice.len() * 2);
-    for &v in slice {
-        dst.push(HEXTABLE[(v >> 4) as usize] as u8);
-        dst.push(HEXTABLE[(v & 0x0f) as usize] as u8);
-    }
-    String::from_utf8(dst).unwrap()
->>>>>>> 65728ed813f583f93f10de270fbb06b4b16ccd53
 }
 
 #[cfg(test)]
