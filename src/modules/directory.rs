@@ -1,5 +1,11 @@
 use super::utils::directory_nix as directory_utils;
+<<<<<<< HEAD
 use super::utils::path::PathExt as SPathExt;
+=======
+#[cfg(target_os = "windows")]
+use super::utils::directory_win as directory_utils;
+use crate::utils::PathExt as SPathExt;
+>>>>>>> 65728ed813f583f93f10de270fbb06b4b16ccd53
 use indexmap::IndexMap;
 use path_slash::{PathBufExt, PathExt};
 use regex::{Error, Regex};

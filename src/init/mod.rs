@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::{env, io};
 
-use which::which;
+use crate::utils::which;
 
 /* Fish uses a small init stub that sources the full generated script. */
 
