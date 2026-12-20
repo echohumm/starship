@@ -4,48 +4,7 @@ use crate::segment::Segment;
 use std::fmt;
 use std::time::Duration;
 
-// List of all modules
-// Default ordering is handled in configs/starship_root.rs
-pub const ALL_MODULES: &[&str] = &[
-    "c",
-    "character",
-    "cmake",
-    "cmd_duration",
-    "container",
-    "cpp",
-    "directory",
-    "direnv",
-    "docker_context",
-    "dotnet",
-    "fill",
-    "git_branch",
-    "git_commit",
-    "git_metrics",
-    "git_state",
-    "git_status",
-    "golang",
-    "gradle",
-    "hostname",
-    "java",
-    "jobs",
-    "kotlin",
-    "line_break",
-    "maven",
-    "meson",
-    "nix_shell",
-    "nodejs",
-    "package",
-    "python",
-    "rust",
-    "shell",
-    "shlvl",
-    "status",
-    "sudo",
-    "time",
-    "username",
-    "vcsh",
-    "zig",
-];
+pub use crate::modules::ALL_MODULES;
 
 /// A module is a collection of segments showing data for a single integration
 /// (e.g. The git module shows the current git branch and status)

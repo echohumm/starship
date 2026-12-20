@@ -1,4 +1,3 @@
-// While adding out new module add out module to src/module.rs ALL_MODULES const array also.
 mod c;
 mod cc;
 mod character;
@@ -47,65 +46,93 @@ use crate::context::{Context, Detected, Shell};
 use crate::module::Module;
 use std::time::Instant;
 
+/// Declares each built-in module once: the name a format string uses, which is
+/// also the name of the module that renders it, and its description.
+macro_rules! builtin_modules {
+    ($($(#[$attribute:meta])* $name:ident: $description:literal,)*) => {
+        /// Every built-in module, in alphabetical order. Default ordering is
+        /// handled in configs/starship_root.rs.
+        pub const ALL_MODULES: &[&str] = &[$($(#[$attribute])* stringify!($name),)*];
+
+        fn builtin(name: &str) -> Option<Builtin> {
+            match name {
+                $($(#[$attribute])* stringify!($name) => Some(Builtin {
+                    render: $name::module,
+                    description: $description,
+                }),)*
+                _ => None,
+            }
+        }
+    };
+}
+
+struct Builtin {
+    render: for<'a> fn(&'a Context) -> Option<Module<'a>>,
+    description: &'static str,
+}
+
+// Keep these ordered alphabetically.
+builtin_modules! {
+    c: "Your C compiler type",
+    character: "A character (usually an arrow) beside where the text is entered in your terminal",
+    cmake: "The currently installed version of CMake",
+    cmd_duration: "How long the last command took to execute",
+    container: "The container indicator, if inside a container.",
+    cpp: "your cpp compiler type",
+    directory: "The current working directory",
+    direnv: "The currently applied direnv file",
+    docker_context: "The current docker context",
+    dotnet: "The relevant version of the .NET Core SDK for the current directory",
+    fill: "Fills the remaining space on the line with a pad string",
+    git_branch: "The active branch of the current Git repo",
+    git_commit: "The active commit (and tag if any) of the current Git repo",
+    git_metrics: "The currently added/deleted lines in your Git repo",
+    git_state: "The current Git operation, and its progress",
+    git_status: "Symbols representing the state of the current Git repo, filtered to your current directory",
+    golang: "The currently installed version of Golang",
+    gradle: "The currently installed version of Gradle",
+    hostname: "The system hostname",
+    java: "The currently installed version of Java",
+    jobs: "The current number of jobs running",
+    kotlin: "The currently installed version of Kotlin",
+    line_break: "Separates the prompt into two lines",
+    maven: "The Maven Wrapper version of the current project",
+    meson: "The current Meson environment, if $MESON_DEVENV and $MESON_PROJECT_NAME are set",
+    nix_shell: "The nix-shell environment",
+    nodejs: "The currently installed version of NodeJS",
+    package: "The package version of the current directory's project",
+    python: "The currently installed version of Python",
+    rust: "The currently installed version of Rust",
+    shell: "The currently used shell indicator",
+    shlvl: "The current value of SHLVL",
+    status: "The status of the last command",
+    sudo: "The sudo credentials are currently cached",
+    time: "The current local time",
+    username: "The active user's username",
+    vcsh: "The currently active VCSH repository",
+    zig: "The currently installed version of Zig",
+}
+
 pub fn handle<'a>(module: &str, context: &'a Context) -> Option<Module<'a>> {
     let start: Instant = Instant::now();
-    let mut m: Option<Module> = {
-        match module {
-            // Keep these ordered alphabetically.
-            // Default ordering is handled in configs/starship_root.rs
-            "c" => c::module(context),
-            "character" => character::module(context),
-            "cmake" => cmake::module(context),
-            "cmd_duration" => cmd_duration::module(context),
-            "container" => container::module(context),
-            "cpp" => cpp::module(context),
-            "directory" => directory::module(context),
-            "direnv" => direnv::module(context),
-            "docker_context" => docker_context::module(context),
-            "dotnet" => dotnet::module(context),
-            "env_var" => env_var::module(None, context),
-            "fill" => fill::module(context),
-            "git_branch" => git_branch::module(context),
-            "git_commit" => git_commit::module(context),
-            "git_metrics" => git_metrics::module(context),
-            "git_state" => git_state::module(context),
-            "git_status" => git_status::module(context),
-            "golang" => golang::module(context),
-            "gradle" => gradle::module(context),
-            "hostname" => hostname::module(context),
-            "java" => java::module(context),
-            "jobs" => jobs::module(context),
-            "kotlin" => kotlin::module(context),
-            "line_break" => line_break::module(context),
-            "maven" => maven::module(context),
-            "meson" => meson::module(context),
-            "nix_shell" => nix_shell::module(context),
-            "nodejs" => nodejs::module(context),
-            "package" => package::module(context),
-            "python" => python::module(context),
-            "rust" => rust::module(context),
-            "shell" => shell::module(context),
-            "shlvl" => shlvl::module(context),
-            "status" => status::module(context),
-            "sudo" => sudo::module(context),
-            "time" => time::module(context),
-            "username" => username::module(context),
-            "vcsh" => vcsh::module(context),
-            "zig" => zig::module(context),
-            env if env.starts_with("env_var.") => {
-                env_var::module(env.strip_prefix("env_var."), context)
-            }
-            custom if custom.starts_with("custom.") => {
-                // SAFETY: We just checked that the module starts with "custom."
-                custom::module(custom.strip_prefix("custom.").unwrap(), context)
-            }
-            _ => {
+    let mut m: Option<Module> = match module {
+        "env_var" => env_var::module(None, context),
+        env if env.starts_with("env_var.") => {
+            env_var::module(env.strip_prefix("env_var."), context)
+        }
+        custom if custom.starts_with("custom.") => {
+            // SAFETY: We just checked that the module starts with "custom."
+            custom::module(custom.strip_prefix("custom.").unwrap(), context)
+        }
+        _ => match builtin(module) {
+            Some(builtin) => (builtin.render)(context),
+            None => {
                 eprintln!(
                     "Error: Unknown module {module}. Use starship module --list to list out all supported modules."
                 );
                 None
             }
-        }
+        },
     };
 
     let elapsed = start.elapsed();
@@ -121,53 +148,12 @@ pub fn handle<'a>(module: &str, context: &'a Context) -> Option<Module<'a>> {
 }
 
 pub fn description(module: &str) -> &'static str {
-    match module {
-        "c" => "Your C compiler type",
-        "character" => "A character beside where text is entered",
-        "cmake" => "The currently installed version of CMake",
-        "cmd_duration" => "How long the last command took to execute",
-        "container" => "The container indicator, if inside a container",
-        "cpp" => "Your C++ compiler type",
-        "directory" => "The current working directory",
-        "direnv" => "The currently applied direnv file",
-        "docker_context" => "The current Docker context",
-        "dotnet" => "The relevant .NET SDK version",
-        "fill" => "Fills the remaining terminal width with a pad string",
-        "git_branch" => "The active branch of the current Git repository",
-        "git_commit" => "The active commit and tag of the current Git repository",
-        "git_metrics" => "The currently added/deleted lines in the Git repository",
-        "git_state" => "The current Git operation and its progress",
-        "git_status" => "Symbols representing the state of the current Git repository",
-        "golang" => "The currently installed version of Go",
-        "gradle" => "The currently installed version of Gradle",
-        "hostname" => "The system hostname",
-        "java" => "The currently installed version of Java",
-        "jobs" => "The current number of jobs running",
-        "kotlin" => "The currently installed version of Kotlin",
-        "line_break" => "Separates the prompt into two lines",
-        "maven" => "The Maven Wrapper version of the current project",
-        "meson" => "The current Meson environment",
-        "nix_shell" => "The nix-shell environment",
-        "nodejs" => "The currently installed version of Node.js",
-        "package" => "The package version of the current directory's project",
-        "python" => "The currently installed version of Python",
-        "rust" => "The currently installed version of Rust",
-        "shell" => "The currently used shell indicator",
-        "shlvl" => "The current value of SHLVL",
-        "status" => "The status of the last command",
-        "sudo" => "Whether sudo credentials are currently cached",
-        "time" => "The current local time",
-        "username" => "The active user's username",
-        "vcsh" => "The currently active VCSH repository",
-        "zig" => "The currently installed version of Zig",
-        _ => "<no description>",
-    }
+    builtin(module).map_or("<no description>", |builtin| builtin.description)
 }
 
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::module::ALL_MODULES;
 
     #[test]
     fn all_modules_have_description() {
