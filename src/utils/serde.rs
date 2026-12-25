@@ -11,6 +11,7 @@ use toml::Value;
 pub enum ValueRef<'a> {
     Boolean(bool),
     Integer(i64),
+    UInt(u128),
     Float(f64),
     String(&'a str),
     Datetime(&'a toml::value::Datetime),
@@ -107,6 +108,7 @@ impl ValueDeserializer<'_> {
         match self.value {
             ValueRef::Boolean(b) => de::Unexpected::Bool(b),
             ValueRef::Integer(i) => de::Unexpected::Signed(i),
+            ValueRef::UInt(_) => de::Unexpected::Other("uint"),
             ValueRef::Float(f) => de::Unexpected::Float(f),
             ValueRef::String(s) => de::Unexpected::Str(s),
             ValueRef::Array(_v) => de::Unexpected::Other("array"),
@@ -134,6 +136,7 @@ impl<'de> Deserializer<'de> for ValueDeserializer<'de> {
         match self.value {
             ValueRef::Boolean(b) => visitor.visit_bool(b),
             ValueRef::Integer(i) => visitor.visit_i64(i),
+            ValueRef::UInt(u) => visitor.visit_u128(u),
             ValueRef::Float(f) => visitor.visit_f64(f),
             ValueRef::String(s) => visitor.visit_borrowed_str(s),
             ValueRef::Array(a) => {
