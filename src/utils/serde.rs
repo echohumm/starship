@@ -11,7 +11,6 @@ use toml::Value;
 pub enum ValueRef<'a> {
     Boolean(bool),
     Integer(i64),
-    UInt(u128),
     Float(f64),
     String(&'a str),
     Datetime(&'a toml::value::Datetime),
@@ -108,7 +107,6 @@ impl ValueDeserializer<'_> {
         match self.value {
             ValueRef::Boolean(b) => de::Unexpected::Bool(b),
             ValueRef::Integer(i) => de::Unexpected::Signed(i),
-            ValueRef::UInt(_) => de::Unexpected::Other("uint"),
             ValueRef::Float(f) => de::Unexpected::Float(f),
             ValueRef::String(s) => de::Unexpected::Str(s),
             ValueRef::Array(_v) => de::Unexpected::Other("array"),
@@ -136,7 +134,6 @@ impl<'de> Deserializer<'de> for ValueDeserializer<'de> {
         match self.value {
             ValueRef::Boolean(b) => visitor.visit_bool(b),
             ValueRef::Integer(i) => visitor.visit_i64(i),
-            ValueRef::UInt(u) => visitor.visit_u128(u),
             ValueRef::Float(f) => visitor.visit_f64(f),
             ValueRef::String(s) => visitor.visit_borrowed_str(s),
             ValueRef::Array(a) => {
@@ -253,7 +250,7 @@ impl<'de> Deserializer<'de> for ValueDeserializer<'de> {
 
     // Handle most deserialization cases by deferring to `deserialize_any`.
     serde::forward_to_deserialize_any! {
-        bool u8 u16 u32 u64 i8 i16 i32 i64 f32 f64 char str string unit seq
+        bool u8 u16 u32 u64 u128 i8 i16 i32 i64 i128 f32 f64 char str string unit seq
         bytes byte_buf map unit_struct tuple_struct tuple identifier
     }
 }
