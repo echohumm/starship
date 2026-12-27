@@ -13,7 +13,6 @@ pub struct CharacterConfig<'a> {
     pub error_symbol: &'a str,
     pub root_success_symbol: &'a str,
     pub root_error_symbol: &'a str,
-    #[serde(alias = "vicmd_symbol")]
     pub vimcmd_symbol: &'a str,
     pub vimcmd_visual_symbol: &'a str,
     pub vimcmd_replace_symbol: &'a str,

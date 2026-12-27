@@ -68,7 +68,31 @@ pub fn module<'a>(context: &'a Context) -> Option<Module<'a>> {
 }
 ```
 
-If using `context.exec_cmd` isn't possible, please use `crate::utils::create_command` instead of `std::process::Command::new`.
+If you need more than that, use `context.command`, which is mockable in the same way.
+It runs in the current directory and respects `command_timeout` unless told otherwise,
+and its error tells you why there is no output:
+
+```rust
+use crate::utils::CommandError;
+
+let result = context
+    .command("my_command")
+    .args(["--version"])
+    .env("MY_VARIABLE", "value") // add an environment variable
+    .in_empty_dir() // don't let the command load files from the current directory
+    .run();
+
+match result {
+    Ok(output) => output.stdout,
+    Err(CommandError::TimedOut) => return None,
+    Err(CommandError::Failed { stderr, .. }) => stderr,
+    Err(_) => return None,
+}
+```
+
+There are also `.stdin()`, `.inherit_dir()`, `.no_timeout()` and `.lossy_output()`.
+
+If neither is possible, please use `crate::utils::create_command` instead of `std::process::Command::new`.
 
 ## Absolute Filenames
 
@@ -287,17 +311,23 @@ writing new modules low, starship provides a lot of functionality for a module,
 which requires quite a few things be done. These are listed here to help
 everyone remember what they are. Don't worry: most of them are quite simple!
 
-- [ ] Add a section to `docs/config/README.md` describing the module, and
+- [ ] Create a new file `docs/config/modules/<category>/<module>.md` describing the module and
       its configuration options/variables (more documentation is often
       appropriate--this is a bare minimum).
 - [ ] Add the variable to the appropriate location in the "Default Prompt
-      Format" section of the documentation
+      Format" section of `docs/config/modules/prompt.md`
 - [ ] Add an appropriate choice of options to each preset in `docs/public/presets/toml`
 - [ ] Update the config file schema by running `cargo run --features config-schema -- config-schema > .github/config-schema.json`
-- [ ] Create configs structs/traits in `src/configs/<module>.rs` and add the
-      following:
+- [ ] Create config structs in `src/configs/<module>.rs` (prefer deriving
+      `StarshipConfig` and reusing shared config structs such as
+      `VersionDisplayConfig`, `CommonConfig`, and `DetectConfig` where
+      applicable) and add the following:
   - [ ] An entry in `PROMPT_ORDER` (`src/configs/starship_root.rs`)
-  - [ ] An entry in `FullConfig` and the `Default` impl (`src/configs/mod.rs`)
+  - [ ] A `pub mod <module>;` declaration in `src/configs/mod.rs`
+  - [ ] An entry in `FullConfig` using `LazyConfig<...>` (`src/configs/mod.rs`)
+  - [ ] An entry in `define_typed_modules!` (`src/config.rs`) so the module
+        deserializes directly from TOML without building `toml::Value`, and read
+        it via `&*context.config.typed.<module>` in `src/modules/<module>.rs`
   - [ ] A `mod` declaration at the top of `src/modules/mod.rs`
   - [ ] An entry, with its description, in the alphabetical `builtin_modules!`
         table (`src/modules/mod.rs`)

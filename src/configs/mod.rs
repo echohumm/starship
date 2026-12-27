@@ -1,3 +1,4 @@
+use crate::config::LazyConfig;
 use indexmap::IndexMap;
 use serde::{self, Deserialize, Serialize};
 
@@ -61,8 +62,7 @@ pub struct FullConfig<'a> {
     #[serde(flatten)]
     root: StarshipRootConfig,
     // modules
-    #[serde(borrow)]
-    c: c::CConfig<'a>,
+    c: LazyConfig<c::CConfig>,
     #[serde(borrow)]
     character: character::CharacterConfig<'a>,
     #[serde(borrow)]
@@ -71,8 +71,7 @@ pub struct FullConfig<'a> {
     cmd_duration: cmd_duration::CmdDurationConfig<'a>,
     #[serde(borrow)]
     container: container::ContainerConfig<'a>,
-    #[serde(borrow)]
-    cpp: cpp::CppConfig<'a>,
+    cpp: LazyConfig<cpp::CppConfig>,
     #[serde(borrow)]
     directory: directory::DirectoryConfig<'a>,
     #[serde(borrow)]
@@ -95,8 +94,7 @@ pub struct FullConfig<'a> {
     git_state: git_state::GitStateConfig<'a>,
     #[serde(borrow)]
     git_status: git_status::GitStatusConfig<'a>,
-    #[serde(borrow)]
-    golang: go::GoConfig<'a>,
+    golang: LazyConfig<go::GoConfig>,
     #[serde(borrow)]
     gradle: gradle::GradleConfig<'a>,
     #[serde(borrow)]
@@ -114,14 +112,12 @@ pub struct FullConfig<'a> {
     meson: meson::MesonConfig<'a>,
     #[serde(borrow)]
     nix_shell: nix_shell::NixShellConfig<'a>,
-    #[serde(borrow)]
-    nodejs: nodejs::NodejsConfig<'a>,
+    nodejs: LazyConfig<nodejs::NodejsConfig>,
     #[serde(borrow)]
     package: package::PackageConfig<'a>,
     #[serde(borrow)]
     python: python::PythonConfig<'a>,
-    #[serde(borrow)]
-    rust: rust::RustConfig<'a>,
+    rust: LazyConfig<rust::RustConfig>,
     #[serde(borrow)]
     shell: shell::ShellConfig<'a>,
     #[serde(borrow)]
@@ -136,8 +132,7 @@ pub struct FullConfig<'a> {
     username: username::UsernameConfig<'a>,
     #[serde(borrow)]
     vcsh: vcsh::VcshConfig<'a>,
-    #[serde(borrow)]
-    zig: zig::ZigConfig<'a>,
+    zig: LazyConfig<zig::ZigConfig>,
     #[serde(borrow)]
     custom: IndexMap<String, custom::CustomConfig<'a>>,
 }

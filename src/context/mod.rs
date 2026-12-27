@@ -1,7 +1,7 @@
 use crate::config::{ModuleConfig, StarshipConfig};
 use crate::configs::StarshipRootConfig;
 use crate::module::Module;
-use crate::utils::{CommandOutput, PathExt, create_command, exec_timeout, read_file};
+use crate::utils::{CommandOutput, PathExt, read_file};
 
 use crate::utils;
 use clap::Parser;
@@ -26,16 +26,21 @@ use terminal_size::terminal_size;
 
 pub use crate::utils::env::Env;
 
+mod command;
 mod git_repo;
 
+pub use command::ContextCommand;
 pub use git_repo::{GitRemote, GitRepo};
 
 /// Context contains data or common methods that may be used by multiple modules.
 /// The data contained within Context will be relevant to this particular rendering
 /// of the prompt.
 pub struct Context<'a> {
-    /// The deserialized configuration map from the user's `starship.toml` file.
+    /// The deserialized configuration map from the user's configuration file.
     pub config: StarshipConfig,
+
+    /// The path of the configuration file that was loaded, if any.
+    config_file_path: Option<PathBuf>,
 
     /// The user's UID.
     pub uid: nix::libc::uid_t,
@@ -133,7 +138,8 @@ impl<'a> Context<'a> {
         logical_path: PathBuf,
         env: Env<'a>,
     ) -> Self {
-        let config = StarshipConfig::initialize(get_config_path_os(&env).as_deref());
+        let (config, config_file_path) =
+            StarshipConfig::initialize_from_paths(&get_config_paths(&env));
 
         // If the vector is zero-length, we should pretend that we didn't get a
         // pipestatus at all (since this is the input `--pipestatus=""`)
@@ -171,6 +177,7 @@ impl<'a> Context<'a> {
 
         Self {
             config,
+            config_file_path,
             uid: unsafe { nix::libc::getuid() },
             properties,
             current_dir,
@@ -194,10 +201,12 @@ impl<'a> Context<'a> {
 
     /// Sets the context config, overwriting the existing config
     pub fn set_config(mut self, config: toml::Table) -> Self {
-        self.root_config = StarshipRootConfig::load(&config);
-        self.config = StarshipConfig {
-            config: Some(config),
-        };
+        self.config = StarshipConfig::from_table(config);
+        self.root_config = self
+            .config
+            .config
+            .as_ref()
+            .map_or_else(StarshipRootConfig::default, StarshipRootConfig::load);
         self
     }
 
@@ -237,6 +246,9 @@ impl<'a> Context<'a> {
 
     /// Check if `disabled` option of the module is true in configuration file.
     pub fn is_module_disabled_in_config(&self, name: &str) -> bool {
+        if let Some(disabled) = self.config.typed.is_module_disabled(name) {
+            return disabled;
+        }
         let config = self.config.get_module_config(name);
 
         // If the segment has "disabled" set to "true", don't show it
@@ -246,17 +258,25 @@ impl<'a> Context<'a> {
     }
 
     /// Returns true when a negated environment variable is defined in `env_vars` and is present
-    fn has_negated_env_var(&self, env_vars: &'a [&'a str]) -> bool {
-        env_vars
-            .iter()
-            .filter_map(|env_var| env_var.strip_prefix('!'))
-            .any(|env_var| self.get_env(env_var).is_some())
+    fn has_negated_env_var<I>(&self, env_vars: I) -> bool
+    where
+        I: IntoIterator<Item: AsRef<str>>,
+    {
+        env_vars.into_iter().any(|env_var| {
+            env_var
+                .as_ref()
+                .strip_prefix('!')
+                .is_some_and(|env_var| self.get_env(env_var).is_some())
+        })
     }
 
     /// Returns true if `detect_env_vars` is empty,
     /// or if at least one environment variable is set and no negated environment variable is set
-    pub fn detect_env_vars(&'a self, env_vars: &'a [&'a str]) -> bool {
-        if env_vars.is_empty() {
+    pub fn detect_env_vars<I>(&self, env_vars: I) -> bool
+    where
+        I: IntoIterator<Item: AsRef<str>> + Copy,
+    {
+        if env_vars.into_iter().next().is_none() {
             return true;
         }
 
@@ -266,16 +286,19 @@ impl<'a> Context<'a> {
 
         // Returns true if at least one environment variable is set
         let mut iter = env_vars
-            .iter()
-            .filter(|env_var| !env_var.starts_with('!'))
+            .into_iter()
+            .filter(|env_var| !env_var.as_ref().starts_with('!'))
             .peekable();
 
-        iter.peek().is_none() || iter.any(|env_var| self.get_env(env_var).is_some())
+        iter.peek().is_none() || iter.any(|env_var| self.get_env(env_var.as_ref()).is_some())
     }
 
     /// Returns an enum indicating if `detect_env_vars` contains negated or non-negated variables
-    pub fn detect_env_vars2(&'a self, env_vars: &'a [&'a str]) -> Detected {
-        if env_vars.is_empty() {
+    pub fn detect_env_vars2<I>(&self, env_vars: I) -> Detected
+    where
+        I: IntoIterator<Item: AsRef<str>> + Copy,
+    {
+        if env_vars.into_iter().next().is_none() {
             return Detected::Empty;
         }
 
@@ -283,12 +306,10 @@ impl<'a> Context<'a> {
             return Detected::Negated;
         }
 
-        let mut iter = env_vars
-            .iter()
-            .filter(|env_var| !env_var.starts_with('!'))
-            .peekable();
-
-        if iter.any(|env_var| self.get_env(env_var).is_some()) {
+        if env_vars.into_iter().any(|env_var| {
+            let env_var = env_var.as_ref();
+            !env_var.starts_with('!') && self.get_env(env_var).is_some()
+        }) {
             Detected::Yes
         } else {
             Detected::No
@@ -422,63 +443,29 @@ impl<'a> Context<'a> {
             .and_then(|cd| cd.parse::<u128>().ok())
     }
 
-    /// Execute a command and return the output on stdout and stderr if successful
+    /// Execute a command and return the output on stdout and stderr if successful.
+    /// Use [`Context::command`] for more options or to find out why it failed.
     #[inline]
     pub fn exec_cmd<T: AsRef<OsStr> + Debug, U: AsRef<OsStr> + Debug>(
         &self,
         cmd: T,
         args: &[U],
     ) -> Option<CommandOutput> {
-        self.exec_cmd_in_dir(cmd, args, &self.current_dir)
-    }
-
-    /// Execute a command in a specific working directory and return the output on stdout and stderr if successful
-    #[inline]
-    pub fn exec_cmd_in_dir<T: AsRef<OsStr> + Debug, U: AsRef<OsStr> + Debug, P: AsRef<Path>>(
-        &self,
-        cmd: T,
-        args: &[U],
-        dir: P,
-    ) -> Option<CommandOutput> {
-        log::trace!("Executing command {cmd:?} with args {args:?} from context");
-        #[cfg(test)]
-        {
-            let command = crate::utils::display_command(&cmd, args);
-            if let Some(output) = self
-                .cmd
-                .get(command.as_str())
-                .cloned()
-                .or_else(|| crate::utils::mock_cmd(&cmd, args))
-            {
-                return output;
-            }
-        }
-        let mut cmd = create_command(cmd).ok()?;
-        #[cfg(test)]
-        cmd.envs(&self.env.env);
-        cmd.args(args).current_dir(dir);
-        exec_timeout(
-            &mut cmd,
-            Duration::from_millis(self.root_config.command_timeout),
-        )
-    }
-
-    /// Execute a command in a fresh, empty temporary directory so it cannot load untrusted files
-    /// from `current_dir`
-    pub fn exec_cmd_in_empty_dir<T: AsRef<OsStr> + Debug, U: AsRef<OsStr> + Debug>(
-        &self,
-        cmd: T,
-        args: &[U],
-    ) -> Option<CommandOutput> {
-        let dir = tempfile::tempdir().ok()?;
-        self.exec_cmd_in_dir(cmd, args, dir.path())
+        self.command(cmd).args(args).run().ok()
     }
 
     /// Attempt to execute several commands with `exec_cmd`, return the results of the first that works
-    pub fn exec_cmds_return_first(&self, commands: &[Vec<&str>]) -> Option<CommandOutput> {
-        commands
-            .iter()
-            .find_map(|attempt| self.exec_cmd(attempt[0], &attempt[1..]))
+    pub fn exec_cmds_return_first<C, S>(&self, commands: &[C]) -> Option<CommandOutput>
+    where
+        C: AsRef<[S]>,
+        S: AsRef<str>,
+    {
+        commands.iter().find_map(|attempt| {
+            let attempt = attempt.as_ref();
+            let cmd = attempt.first()?.as_ref();
+            let args: Vec<&str> = attempt[1..].iter().map(AsRef::as_ref).collect();
+            self.exec_cmd(cmd, &args)
+        })
     }
 
     /// Returns the string contents of a file from the current working directory
@@ -493,8 +480,16 @@ impl<'a> Context<'a> {
         read_file(self.current_dir.join(file_name)).ok()
     }
 
+    /// Return the path of the configuration file that was loaded for this context, if any.
     pub fn get_config_path_os(&self) -> Option<OsString> {
-        get_config_path_os(&self.env)
+        self.config_file_path
+            .as_ref()
+            .map(|p| p.as_os_str().to_os_string())
+    }
+
+    /// Return the ordered list of candidate configuration file paths for this context.
+    pub fn get_config_paths(&self) -> Vec<PathBuf> {
+        get_config_paths(&self.env)
     }
 
     /// Checks if it is a SSH session
@@ -532,18 +527,39 @@ fn home_dir(env: &Env) -> Option<PathBuf> {
     utils::home_dir()
 }
 
-/// The configuration file a new context reads.
+/// The ordered list of candidate configuration file paths a context should search.
 ///
-/// In-crate unit tests read only explicitly mocked configuration. Integration
-/// tests compile the library normally and must isolate their own environment.
-fn get_config_path_os(env: &Env) -> Option<OsString> {
-    if cfg!(test) && env.get_env_os("STARSHIP_CONFIG").is_none() && env.get_env("HOME").is_none() {
-        return None;
-    }
+/// Precedence:
+/// 1. `$STARSHIP_CONFIG` (exclusive; no fallback if set)
+/// 2. `<config_home>/starship/config.toml` where `<config_home>` is `$XDG_CONFIG_HOME`
+///    (if set and absolute) or `<home>/.config`
+/// 3. `<home>/.config/starship.toml` (legacy fallback)
+///
+/// In-crate unit tests read only explicitly mocked configuration (`STARSHIP_CONFIG`,
+/// `XDG_CONFIG_HOME`, or `HOME`). Integration tests compile the library normally and
+/// must isolate their own environment.
+pub(crate) fn get_config_paths(env: &Env) -> Vec<PathBuf> {
     if let Some(config_path) = env.get_env_os("STARSHIP_CONFIG") {
-        return Some(config_path);
+        return vec![PathBuf::from(config_path)];
     }
-    Some(home_dir(env)?.join(".config").join("starship.toml").into())
+
+    let home = if cfg!(test) {
+        env.get_env_os("HOME").map(PathBuf::from)
+    } else {
+        utils::home_dir()
+    };
+
+    let config_home = utils::xdg_dir_from_env_os(env.get_env_os("XDG_CONFIG_HOME"))
+        .or_else(|| home.as_ref().map(|h| h.join(".config")));
+
+    let mut paths = Vec::with_capacity(2);
+    if let Some(config_home) = config_home {
+        paths.push(config_home.join("starship").join("config.toml"));
+    }
+    if let Some(home) = home {
+        paths.push(home.join(".config").join("starship.toml"));
+    }
+    paths
 }
 
 fn repo_size(path: &Path) -> u64 {
@@ -711,39 +727,83 @@ impl DirContents {
         self.extensions.contains(ext)
     }
 
-    pub fn has_any_positive_file_name(&self, names: &[&str]) -> bool {
-        names
-            .iter()
-            .any(|name| !name.starts_with('!') && self.has_file_name(name))
+    pub fn has_any_positive_file_name<I>(&self, names: I) -> bool
+    where
+        I: IntoIterator<Item: AsRef<str>>,
+    {
+        names.into_iter().any(|name| {
+            let name = name.as_ref();
+            !name.starts_with('!') && self.has_file_name(name)
+        })
     }
 
-    pub fn has_any_positive_folder(&self, paths: &[&str]) -> bool {
-        paths
-            .iter()
-            .any(|path| !path.starts_with('!') && self.has_folder(path))
+    pub fn has_any_positive_folder<I>(&self, paths: I) -> bool
+    where
+        I: IntoIterator<Item: AsRef<str>>,
+    {
+        paths.into_iter().any(|path| {
+            let path = path.as_ref();
+            !path.starts_with('!') && self.has_folder(path)
+        })
     }
 
-    pub fn has_any_positive_extension(&self, exts: &[&str]) -> bool {
-        exts.iter()
-            .any(|ext| !ext.starts_with('!') && self.has_extension(ext))
+    pub fn has_any_positive_extension<I>(&self, exts: I) -> bool
+    where
+        I: IntoIterator<Item: AsRef<str>>,
+    {
+        exts.into_iter().any(|ext| {
+            let ext = ext.as_ref();
+            !ext.starts_with('!') && self.has_extension(ext)
+        })
     }
 
-    pub fn has_no_negative_file_name(&self, names: &[&str]) -> bool {
-        !names
-            .iter()
-            .any(|name| name.starts_with('!') && self.has_file_name(&name[1..]))
+    pub fn has_no_negative_file_name<I>(&self, names: I) -> bool
+    where
+        I: IntoIterator<Item: AsRef<str>>,
+    {
+        !names.into_iter().any(|name| {
+            name.as_ref()
+                .strip_prefix('!')
+                .is_some_and(|name| self.has_file_name(name))
+        })
     }
 
-    pub fn has_no_negative_folder(&self, paths: &[&str]) -> bool {
-        !paths
-            .iter()
-            .any(|path| path.starts_with('!') && self.has_folder(&path[1..]))
+    pub fn has_no_negative_folder<I>(&self, paths: I) -> bool
+    where
+        I: IntoIterator<Item: AsRef<str>>,
+    {
+        !paths.into_iter().any(|path| {
+            path.as_ref()
+                .strip_prefix('!')
+                .is_some_and(|path| self.has_folder(path))
+        })
     }
 
-    pub fn has_no_negative_extension(&self, exts: &[&str]) -> bool {
-        !exts
-            .iter()
-            .any(|ext| ext.starts_with('!') && self.has_extension(&ext[1..]))
+    pub fn has_no_negative_extension<I>(&self, exts: I) -> bool
+    where
+        I: IntoIterator<Item: AsRef<str>>,
+    {
+        !exts.into_iter().any(|ext| {
+            ext.as_ref()
+                .strip_prefix('!')
+                .is_some_and(|ext| self.has_extension(ext))
+        })
+    }
+
+    /// Returns whether this directory matches the given extension, file, and folder rules.
+    pub fn matches<E, F, D>(&self, extensions: E, files: F, folders: D) -> bool
+    where
+        E: IntoIterator<Item: AsRef<str>> + Copy,
+        F: IntoIterator<Item: AsRef<str>> + Copy,
+        D: IntoIterator<Item: AsRef<str>> + Copy,
+    {
+        // If there exists a file/folder/ext we've said we don't want, fail the match straight away.
+        self.has_no_negative_extension(extensions)
+            && self.has_no_negative_file_name(files)
+            && self.has_no_negative_folder(folders)
+            && (self.has_any_positive_extension(extensions)
+                || self.has_any_positive_file_name(files)
+                || self.has_any_positive_folder(folders))
     }
 }
 
@@ -778,16 +838,8 @@ impl<'a> ScanDir<'a> {
     /// based on the current `PathBuf` check to see
     /// if any of this criteria match or exist and returning a boolean
     pub fn is_match(&self) -> bool {
-        // if there exists a file with a file/folder/ext we've said we don't want,
-        // fail the match straight away
-        self.dir_contents.has_no_negative_extension(self.extensions)
-            && self.dir_contents.has_no_negative_file_name(self.files)
-            && self.dir_contents.has_no_negative_folder(self.folders)
-            && (self
-                .dir_contents
-                .has_any_positive_extension(self.extensions)
-                || self.dir_contents.has_any_positive_file_name(self.files)
-                || self.dir_contents.has_any_positive_folder(self.folders))
+        self.dir_contents
+            .matches(self.extensions, self.files, self.folders)
     }
 }
 
@@ -1446,23 +1498,66 @@ mod tests {
     #[test]
     fn unit_test_configuration_requires_an_explicit_config_or_home() {
         let mut environment = Env::default();
-        assert_eq!(None, super::get_config_path_os(&environment));
+        assert!(super::get_config_paths(&environment).is_empty());
 
-        environment.insert("HOME", "/test-home".to_owned());
+        let test_home = if cfg!(windows) {
+            PathBuf::from(r"C:\test-home")
+        } else {
+            PathBuf::from("/test-home")
+        };
+        let xdg_home = if cfg!(windows) {
+            PathBuf::from(r"C:\custom-xdg")
+        } else {
+            PathBuf::from("/custom-xdg")
+        };
+
+        // XDG_CONFIG_HOME alone does not fall back to host home dir in unit tests
+        environment.insert("XDG_CONFIG_HOME", xdg_home.to_string_lossy().into_owned());
         assert_eq!(
-            Some(
-                PathBuf::from("/test-home")
-                    .join(".config")
-                    .join("starship.toml")
-                    .into_os_string()
-            ),
-            super::get_config_path_os(&environment),
+            vec![xdg_home.join("starship").join("config.toml")],
+            super::get_config_paths(&environment),
         );
 
+        // XDG_CONFIG_HOME + HOME searches XDG first, then legacy ~/.config/starship.toml
+        environment.insert("HOME", test_home.to_string_lossy().into_owned());
+        assert_eq!(
+            vec![
+                xdg_home.join("starship").join("config.toml"),
+                test_home.join(".config").join("starship.toml"),
+            ],
+            super::get_config_paths(&environment),
+        );
+
+        // Relative or empty XDG_CONFIG_HOME is ignored per XDG spec
+        environment.insert("XDG_CONFIG_HOME", "relative/path".to_owned());
+        assert_eq!(
+            vec![
+                test_home
+                    .join(".config")
+                    .join("starship")
+                    .join("config.toml"),
+                test_home.join(".config").join("starship.toml"),
+            ],
+            super::get_config_paths(&environment),
+        );
+
+        environment.insert("XDG_CONFIG_HOME", String::new());
+        assert_eq!(
+            vec![
+                test_home
+                    .join(".config")
+                    .join("starship")
+                    .join("config.toml"),
+                test_home.join(".config").join("starship.toml"),
+            ],
+            super::get_config_paths(&environment),
+        );
+
+        // STARSHIP_CONFIG takes exclusive precedence
         environment.insert("STARSHIP_CONFIG", "/explicit/starship.toml".to_owned());
         assert_eq!(
-            Some(PathBuf::from("/explicit/starship.toml").into_os_string()),
-            super::get_config_path_os(&environment),
+            vec![PathBuf::from("/explicit/starship.toml")],
+            super::get_config_paths(&environment),
         );
     }
 
@@ -1482,36 +1577,5 @@ mod tests {
         let expected_path = Path::new(r"C:\");
 
         assert_eq!(&context.current_dir, expected_path);
-    }
-
-    #[test]
-    fn exec_cmd_in_empty_dir_does_not_use_current_dir() -> io::Result<()> {
-        let project_dir = tempfile::tempdir()?;
-        let context = Context::new_with_shell_and_path(
-            Properties::default(),
-            Shell::Unknown,
-            Target::Main,
-            project_dir.path().to_path_buf(),
-            project_dir.path().to_path_buf(),
-            Default::default(),
-        );
-
-        #[cfg(windows)]
-        let output = context
-            .exec_cmd_in_empty_dir("cmd", &["/C", "cd"])
-            .expect("cmd /C cd should succeed");
-        #[cfg(not(windows))]
-        let output = context
-            .exec_cmd_in_empty_dir("pwd", &[] as &[&str])
-            .expect("pwd should succeed");
-
-        let ran_dir = PathBuf::from(output.stdout.trim());
-        assert_ne!(
-            dunce::canonicalize(&ran_dir).unwrap_or_else(|_| ran_dir.clone()),
-            context.current_dir
-        );
-        assert!(!ran_dir.exists());
-
-        project_dir.close()
     }
 }
