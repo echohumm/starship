@@ -64,7 +64,7 @@ rust-ini = "0.21.3"
 same-file = "1.0.6"
 semver = "1.0.28"
 serde = { version = "1.0.230", features = ["derive"] }
-serde-saphyr = { version = "3.1.0", default-features = false, features = ["deserialize"] }
+serde-saphyr = { version = "3.2.0", default-features = false, features = ["deserialize"] }
 serde_json = "1.0.157"
 shadow-rs = { version = "2.0.0", default-features = false, features = ["build"] }
 shell-words = "1.1.1"
@@ -87,8 +87,8 @@ optional = true
 features = ["preserve_order", "indexmap2"]
 
 [build-dependencies]
-shadow-rs = { version = "2.0.0", default-features = false, features = ["build"] }
 dunce = "1.0.5"
+shadow-rs = { version = "2.0.0", default-features = false, features = ["build"] }
 
 [profile.release]
 codegen-units = 1
